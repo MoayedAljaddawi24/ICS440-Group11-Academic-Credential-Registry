@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KFUPM Academic Credential Registry</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.2/dist/ethers.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+  <style>
+    :root { --navy:#102a43; --blue:#1976d2; --bg:#f4f7fb; --card:#fff; --muted:#62748a; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Arial,sans-serif; background:var(--bg); color:var(--navy); }
+    header { background:linear-gradient(135deg,#102a43,#1976d2); color:white; padding:34px 8%; }
+    header h1 { margin:0 0 8px; font-size:28px; }
+    header p { margin:0; opacity:.9; }
+    main { max-width:1100px; margin:28px auto; padding:0 20px; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:15px; flex-wrap:wrap; margin-bottom:22px; }
+    .badge { background:#e5f1ff; color:#12569a; padding:8px 12px; border-radius:20px; font-size:13px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(310px,1fr)); gap:20px; }
+    .card { background:var(--card); padding:22px; border-radius:14px; box-shadow:0 5px 18px #17324d12; }
+    h2 { margin-top:0; font-size:20px; }
+    label { display:block; margin:13px 0 6px; font-size:13px; font-weight:bold; }
+    input { width:100%; padding:11px; border:1px solid #c7d2df; border-radius:8px; font-size:14px; }
+    button { border:0; border-radius:8px; padding:11px 15px; background:var(--blue); color:white; cursor:pointer; font-weight:bold; margin-top:15px; }
+    button.secondary { background:#607d9a; }
+    button:hover { filter:brightness(.94); }
+    .result { margin-top:14px; padding:12px; border-radius:8px; background:#f0f5fa; white-space:pre-wrap; font-size:13px; min-height:42px; }
+    .ok { color:#087443; } .error { color:#b42318; }
+    #qrcode { margin-top:14px; min-height:20px; } #reader { margin-top:14px; max-width:420px; }
+    footer { text-align:center; color:var(--muted); font-size:12px; padding:25px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Academic Credential Registry</h1>
+    <p>Blockchain-based verification for KFUPM academic credentials</p>
+  </header>
+  <main>
+    <div class="topbar">
+      <div><strong>KFUPM-e722fc03</strong><br><small>Information Systems • Group 11</small></div>
+      <div><span id="network" class="badge">Wallet not connected</span><br><button id="connect" onclick="connectWallet()">Connect MetaMask</button></div>
+    </div>
+    <div class="grid">
+      <section class="card"><h2>Issue Credential</h2>
+        <label>Credential ID</label><input id="issueId" placeholder="e.g., KFUPM-IS-001">
+        <label>Credential data</label><input id="issueData" placeholder="Student name, program, date, GPA">
+        <label>Holder wallet address</label><input id="holder" placeholder="0x...">
+        <button onclick="issueCredential()">Issue Credential</button><div id="issueResult" class="result"></div>
+      </section>
+      <section class="card"><h2>Revoke Credential</h2>
+        <label>Credential ID</label><input id="revokeId" placeholder="e.g., KFUPM-IS-001">
+        <button onclick="revokeCredential()">Revoke Credential</button><div id="revokeResult" class="result"></div>
+      </section>
+      <section class="card"><h2>Verify Credential</h2>
+        <label>Credential ID</label><input id="verifyId" placeholder="e.g., KFUPM-IS-001">
+        <label>Presented credential data</label><input id="verifyData" placeholder="Must match the original data">
+        <button onclick="verifyCredential()">Verify Credential</button><div id="verifyResult" class="result"></div>
+        <button class="secondary" onclick="verifyWithFee()">Verify with 0.0001 ETH Fee</button>
+      </section>
+      <section class="card"><h2>Credential Details</h2>
+        <label>Credential ID</label><input id="detailsId" placeholder="e.g., KFUPM-IS-001">
+        <button class="secondary" onclick="getDetails()">View Details</button><div id="detailsResult" class="result"></div>
+      </section>
+      <section class="card"><h2>QR Code Lookup</h2>
+        <label>Credential ID</label><input id="qrId" placeholder="e.g., KFUPM-IS-001">
+        <button onclick="generateQR()">Generate QR Code</button>
+        <button class="secondary" onclick="startScanner()">Scan QR Code</button>
+        <div id="qrcode"></div><div id="reader"></div><div id="qrResult" class="result"></div>
+      </section>
+    </div>
+  </main>
+  <footer>Only the cryptographic hash is stored on-chain. Raw academic data remains off-chain.</footer>
+  <script>
+    // Replace this address after deploying the Solidity contract.
+    const CONTRACT_ADDRESS = "0x218dD05F10Ef6c5497722a289F8a890333274Cc6";
+    const ABI = [
+      "function issueCredential(string credentialId, bytes32 credentialHash, address holder, bytes signature)",
+      "function revokeCredential(string credentialId)",
+      "function verifyCredential(string credentialId, bytes32 presentedHash) view returns (bool valid, string status)",
+      "function verifyCredentialWithFee(string credentialId, bytes32 presentedHash) payable returns (bool valid, string status)",
+      "function verifyIssuerSignature(string credentialId) view returns (bool)",
+      "function getCredentialDetails(string credentialId) view returns (bytes32 credentialHash, bytes signature, address holder, uint256 issuedAt, bool revoked, bool exists)",
+      "function INSTITUTION_NAME() view returns (string)",
+      "event CredentialIssued(string indexed credentialId, bytes32 credentialHash, address indexed holder, uint256 issuedAt)",
+      "event CredentialRevoked(string indexed credentialId, uint256 revokedAt)"
+    ];
+    let provider, signer, contract;
+    const $ = id => document.getElementById(id);
+    function hashData(data) { return ethers.keccak256(ethers.toUtf8Bytes("e722fc03" + data)); }
+    function checkReady() {
+      if (!contract || CONTRACT_ADDRESS.includes("PASTE_")) throw new Error("Connect MetaMask and set the deployed contract address first.");
+    }
+    async function connectWallet() {
+      try {
+        if (!window.ethereum) throw new Error("MetaMask is not installed.");
+        provider = new ethers.BrowserProvider(window.ethereum); await provider.send("eth_requestAccounts", []);
+        signer = await provider.getSigner(); contract = new ethers.Contract(CONTRACT_ADDRESS, ABI, signer);
+        const network = await provider.getNetwork(); $("network").textContent = `Connected • Chain ID ${network.chainId}`;
+        $("connect").textContent = (await signer.getAddress()).slice(0,10) + "...";
+      } catch(e) { alert(e.message); }
+    }
+    async function issueCredential() {
+      try { checkReady(); const id=$("issueId").value.trim(), data=$("issueData").value.trim(), holder=$("holder").value.trim();
+        if (!id || !data || !holder) throw new Error("Fill all fields."); const credentialHash=hashData(data); $("issueResult").textContent="Sign the credential hash in MetaMask..."; const signature=await signer.signMessage(ethers.getBytes(credentialHash)); const tx=await contract.issueCredential(id,credentialHash,holder,signature); $("issueResult").textContent="Waiting for confirmation..."; await tx.wait(); $("issueResult").innerHTML=`<span class='ok'>Issued successfully with registrar signature.</span>\nTx: ${tx.hash}`;
+      } catch(e) { $("issueResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function revokeCredential() {
+      try { checkReady(); const tx=await contract.revokeCredential($("revokeId").value.trim()); $("revokeResult").textContent="Waiting for confirmation..."; await tx.wait(); $("revokeResult").innerHTML=`<span class='ok'>Revoked successfully.</span>\nTx: ${tx.hash}`;
+      } catch(e) { $("revokeResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function verifyCredential() {
+      try { checkReady(); const result=await contract.verifyCredential($("verifyId").value.trim(),hashData($("verifyData").value)); $("verifyResult").innerHTML=`<strong class='${result[0]?'ok':'error'}'>${result[0]?'VALID':'INVALID'}</strong>\n${result[1]}`;
+      } catch(e) { $("verifyResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function verifyWithFee() {
+      try { checkReady(); const id=$("verifyId").value.trim(); const tx=await contract.verifyCredentialWithFee(id,hashData($("verifyData").value),{value:ethers.parseEther("0.0001")}); $("verifyResult").textContent="Waiting for fee transaction..."; const receipt=await tx.wait(); const result=await contract.verifyCredential(id,hashData($("verifyData").value)); $("verifyResult").innerHTML=`<strong class='${result[0]?'ok':'error'}'>${result[0]?'VALID':'INVALID'}</strong>\n${result[1]}\nFee paid. Tx: ${receipt.hash}`;
+      } catch(e) { $("verifyResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function getDetails() {
+      try { checkReady(); const d=await contract.getCredentialDetails($("detailsId").value.trim()); $("detailsResult").textContent=`Hash: ${d[0]}\nHolder: ${d[2]}\nIssued: ${d[3]==0?'N/A':new Date(Number(d[3])*1000).toLocaleString()}\nStatus: ${d[5]?(d[4]?'Revoked':'Active'):'Not found'}\nIssuer signature: ${await contract.verifyIssuerSignature($("detailsId").value.trim()) ? 'Valid' : 'Invalid'}`;
+      } catch(e) { $("detailsResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function generateQR() {
+      try {
+        checkReady(); const id = $("qrId").value.trim();
+        if (!id) throw new Error("Enter a credential ID.");
+        const d = await contract.getCredentialDetails(id);
+        if (!d[5]) throw new Error("Credential not found.");
+        const payload = JSON.stringify({credentialId:id, credentialHash:d[0]});
+        $("qrcode").innerHTML="";
+        new QRCode($("qrcode"), { text:payload, width:180, height:180, correctLevel:QRCode.CorrectLevel.H });
+        $("qrResult").innerHTML="<span class='ok'>QR code generated with the credential ID and on-chain hash.</span>";
+      } catch(e) { $("qrResult").innerHTML=`<span class='error'>${e.shortMessage || e.message}</span>`; }
+    }
+    async function handleQR(text) {
+      try {
+        const payload = JSON.parse(text); const id=payload.credentialId; const hash=payload.credentialHash;
+        $("verifyId").value=id; $("detailsId").value=id; $("qrId").value=id;
+        checkReady(); const result=await contract.verifyCredential(id,hash);
+        $("qrResult").innerHTML=`<strong class='${result[0]?'ok':'error'}'>${result[0]?'QR VALID':'QR INVALID'}</strong>\n${result[1]}`;
+      } catch(e) { $("qrResult").innerHTML=`<span class='error'>Invalid QR or wallet not connected.</span>`; }
+    }
+    function startScanner() {
+      const scanner = new Html5Qrcode("reader");
+      scanner.start({facingMode:"environment"},{fps:10,qrbox:220}, text => { handleQR(text); scanner.stop(); }, () => {})
+        .catch(e => $("qrResult").innerHTML=`<span class='error'>Scanner could not start: ${e}</span>`);
+    }
+  </script>
+</body>
+</html>
